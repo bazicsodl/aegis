@@ -28,7 +28,12 @@ from aegis.market_data.validator import is_data_stale
 from aegis.security.kill_switch import KillSwitchController
 from aegis.signals.engine import SignalLifecycleTracker
 from aegis.signals.models import OrderType, RiskConfig, SignalStatus, TradeDirection, TradeSignal
-from aegis.signals.personal_alerts import PersonalAlertConfig, PersonalSignalNotifier
+from aegis.signals.personal_alerts import (
+    PersonalAlertConfig,
+    PersonalSignalNotifier,
+    build_telegram_inline_keyboard,
+    format_telegram_html_card,
+)
 from aegis.signals.scanner import MultiTimeframeSignalScanner
 from aegis.storage.factories import (
     StorageConfig,
@@ -169,7 +174,20 @@ async def _dispatch_personal_alert(message: str, payload: dict[str, object]) -> 
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
             if tg_token and tg_chat_id:
                 url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
-                async with session.post(url, json={"chat_id": tg_chat_id, "text": message}) as resp:
+                html_card = format_telegram_html_card(payload, fallback_text=message)
+                tg_body: dict[str, object] = {
+                    "chat_id": tg_chat_id,
+                    "text": html_card,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                }
+                sym_str = str(payload.get("symbol") or "").strip()
+                tf_str = str(payload.get("timeframe") or "4h").strip()
+                if sym_str:
+                    kb = build_telegram_inline_keyboard(sym_str, tf_str)
+                    if kb is not None:
+                        tg_body["reply_markup"] = kb
+                async with session.post(url, json=tg_body) as resp:
                     if resp.status >= 400:
                         logger.warning("Telegram alert failed (%s): %s", resp.status, await resp.text())
             if discord_url:
@@ -246,7 +264,6 @@ class RuntimeDependencies:
                     for setup_tf, eval_tfs in (
                         (Timeframe.D1, [Timeframe.D1]),
                         (Timeframe.H4, [Timeframe.H4, Timeframe.D1]),
-                        (Timeframe.H1, [Timeframe.H1, Timeframe.H4, Timeframe.D1]),
                     ):
                         setup_candles = self.store.get_candles(provider=provider, symbol=sym, timeframe=setup_tf)
                         if not setup_candles:
@@ -442,9 +459,9 @@ def create_app(
         ):
             syms = os.getenv("AEGIS_FEED_SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT,DOGEUSDT")
             ping = (
-                f"AEGIS LIVE | Autonomous Monitor Active\n"
+                f"AEGIS LIVE | A-Grade Dual-Engine Active\n"
                 f"Symbols: {syms}\n"
-                f"Scan TFs: 1d (primary), 4h->1d, 1h->4h/1d\n"
+                f"Engines: 1d Trend Breakout (A+) + 4h->1d Reclaim (A+) + 4h ADX>=25 Breakout (A)\n"
                 f"Storage: PG={'ON' if runtime.postgres_store else 'OFF'} | "
                 f"REDIS={'ON' if runtime.redis_cache else 'OFF'}"
             )
@@ -1054,11 +1071,18 @@ def create_app(
             "signal_id": test_sig.signal_id,
             "symbol": test_sig.symbol,
             "direction": test_sig.direction.value,
-            "timeframe": test_sig.timeframe,
+            "timeframe": "4h",
+            "strategy": "⚡ RECLAIM SNAPBACK (HIGH-WR)",
             "entry_price": str(test_sig.entry_price),
             "stop_loss": str(test_sig.stop_loss),
             "tp1": str(test_sig.tp1),
+            "tp2": str(test_sig.tp2),
+            "tp3": str(test_sig.tp3),
+            "rr_tp1": f"{test_sig.rr_tp1:.2f}",
+            "quantity": str(test_sig.quantity),
+            "risk_pct": f"{test_sig.risk_pct:.2f}",
             "quality_score": test_sig.quality_score,
+            "rationale": test_sig.rationale,
             "text": msg,
             "is_test": True,
         }

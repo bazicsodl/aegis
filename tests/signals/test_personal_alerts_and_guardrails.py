@@ -351,3 +351,39 @@ async def test_redis_restart_safe_alert_cooldown():
     )
     assert await n2.notify_signal(_make_signal("s-2", now=t0 + timedelta(minutes=5)), now=t0 + timedelta(minutes=5)) is None
     assert len(sent) == 1
+
+
+def test_telegram_html_card_and_inline_chart_buttons():
+    from aegis.signals.personal_alerts import build_telegram_inline_keyboard, format_telegram_html_card
+
+    card = format_telegram_html_card(
+        {
+            "symbol": "SOLUSDT",
+            "direction": "long",
+            "timeframe": "4h",
+            "strategy": "⚡ RECLAIM SNAPBACK (HIGH-WR)",
+            "entry_price": "59.19",
+            "stop_loss": "55.60",
+            "tp1": "60.63",
+            "tp2": "61.35",
+            "tp3": "62.07",
+            "rr_tp1": "0.40",
+            "quantity": "2.78",
+            "risk_pct": "1.00",
+            "quality_score": 86,
+            "rationale": "Prior bar < BB20 with RSI(3) < 15 & confirmed reclaim.",
+        }
+    )
+    assert "<b>AEGIS SIGNAL</b>" in card
+    assert "🟢 LONG" in card
+    assert "<code>59.190</code>" in card
+    assert "&lt; BB20" in card  # Properly HTML-escaped!
+    assert "<blockquote>" in card
+
+    kb = build_telegram_inline_keyboard("SOLUSDT", "4h")
+    assert kb is not None
+    rows = kb["inline_keyboard"]
+    assert len(rows) == 2
+    assert "https://www.tradingview.com/chart/?symbol=BINANCE:SOLUSDT&interval=240" == rows[0][0]["url"]
+    assert "https://www.binance.com/en/trade/SOL_USDT" == rows[0][1]["url"]
+    assert "https://www.bybit.com/trade/usdt/SOLUSDT" == rows[1][0]["url"]

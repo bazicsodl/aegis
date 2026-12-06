@@ -74,7 +74,7 @@ async def run_scan(state_file: Path, dry_run: bool = False) -> int:
 
     provider = BinanceMarketDataProvider()
     store = MarketDataStore()
-    fetch_tfs = [Timeframe.H1, Timeframe.H4, Timeframe.D1]
+    fetch_tfs = [Timeframe.H4, Timeframe.D1]
 
     for sym in symbols:
         for tf in fetch_tfs:
@@ -137,11 +137,10 @@ async def run_scan(state_file: Path, dry_run: bool = False) -> int:
             qty_step=qty_step,
             min_qty=qty_step,
         )
-        # Tier-1 (1d primary) and Tier-2 (4h->1d) verified setups
+        # A-Grade Dual-Engine: 1d Trend Breakout (A+) + 4h->1d Reclaim (A+) + 4h->1d ADX>=25 Breakout (A)
         for setup_tf, eval_tfs in (
             (Timeframe.D1, [Timeframe.D1]),
             (Timeframe.H4, [Timeframe.H4, Timeframe.D1]),
-            (Timeframe.H1, [Timeframe.H1, Timeframe.H4, Timeframe.D1]),
         ):
             candles = store.get_candles("binance", sym, setup_tf)
             if not candles:

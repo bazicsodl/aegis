@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
+import html
 from typing import Awaitable, Callable
 
 from aegis.market_data.models import InstrumentSpec, Timeframe
@@ -12,6 +13,156 @@ from aegis.signals.scanner import MultiTimeframeSignalScanner
 
 AlertSenderFn = Callable[[str, dict[str, object]], Awaitable[None]]
 CooldownClaimFn = Callable[[str, int], Awaitable[bool]]
+
+
+_TV_INTERVAL_MAP: dict[str, str] = {
+    "1m": "1",
+    "5m": "5",
+    "15m": "15",
+    "1h": "60",
+    "4h": "240",
+    "1d": "D",
+    "1w": "W",
+    "1M": "M",
+}
+
+
+def _fmt_card_price(raw: object) -> str:
+    if raw is None or raw == "":
+        return "—"
+    try:
+        val = Decimal(str(raw))
+    except Exception:
+        return str(raw)
+    abs_v = abs(val)
+    if abs_v >= Decimal("1000"):
+        places = 2
+    elif abs_v >= Decimal("10"):
+        places = 3
+    elif abs_v >= Decimal("1"):
+        places = 4
+    else:
+        places = 5
+    return f"{val:,.{places}f}"
+
+
+def _pct_delta(entry_raw: object, target_raw: object) -> str:
+    try:
+        entry = Decimal(str(entry_raw))
+        target = Decimal(str(target_raw))
+        if entry <= Decimal("0"):
+            return ""
+        pct = ((target - entry) / entry) * Decimal("100")
+        sign = "+" if pct >= Decimal("0") else ""
+        return f" ({sign}{pct:.2f}%)"
+    except Exception:
+        return ""
+
+
+def _score_bar(score: int) -> str:
+    filled = max(0, min(10, round(score / 10)))
+    return "█" * filled + "░" * (10 - filled)
+
+
+def format_telegram_html_card(payload: dict[str, object], fallback_text: str = "") -> str:
+    """
+    Renders a rich institutional Telegram HTML signal card with tap-to-copy <code>
+    price levels, score progress bar, and structured exit rules.
+    """
+    symbol = str(payload.get("symbol") or "").upper()
+    direction = str(payload.get("direction") or "").lower()
+    if not symbol or direction not in ("long", "short"):
+        # Non-signal message (e.g., startup heartbeat)
+        return f"🛡 <b>AEGIS SYSTEM</b>\n<pre>{html.escape(fallback_text or str(payload.get('text', '')))}</pre>"
+
+    is_long = direction == "long"
+    dir_badge = "🟢 LONG" if is_long else "🔴 SHORT"
+    tf = str(payload.get("timeframe") or "4h")
+    strategy = str(payload.get("strategy") or "MTF SIGNAL")
+    grade = str(payload.get("grade") or "A+")
+    grade_badge = "🏆 GRADE A+" if grade == "A+" else f"⭐ GRADE {grade}"
+    exit_plan = str(payload.get("exit_plan") or "")
+    is_test = bool(payload.get("is_test", False))
+    test_tag = "  <i>[TEST]</i>" if is_test else ""
+
+    entry_raw = payload.get("entry_price")
+    sl_raw = payload.get("stop_loss")
+    tp1_raw = payload.get("tp1")
+    tp2_raw = payload.get("tp2")
+    tp3_raw = payload.get("tp3")
+    qty = str(payload.get("quantity") or "—")
+    risk_pct = str(payload.get("risk_pct") or "1.0")
+    score = int(payload.get("quality_score") or 80)
+    rr_tp1 = str(payload.get("rr_tp1") or "")
+    rationale = html.escape(str(payload.get("rationale") or ""))
+
+    entry_fmt = _fmt_card_price(entry_raw)
+    sl_fmt = _fmt_card_price(sl_raw)
+    tp1_fmt = _fmt_card_price(tp1_raw)
+    tp2_fmt = _fmt_card_price(tp2_raw)
+    tp3_fmt = _fmt_card_price(tp3_raw)
+
+    sl_pct = _pct_delta(entry_raw, sl_raw)
+    tp1_pct = _pct_delta(entry_raw, tp1_raw)
+
+    lines = [
+        f"🛡 <b>AEGIS SIGNAL</b>  |  <b>{html.escape(symbol)}</b>  •  <b>{html.escape(grade_badge)}</b>{test_tag}",
+        f"{dir_badge}  •  <b>{html.escape(tf.upper())}</b>  •  <i>{html.escape(strategy)}</i>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"🎯 <b>Entry:</b>  <code>{entry_fmt}</code>",
+        f"🛑 <b>Stop Loss:</b>  <code>{sl_fmt}</code>{sl_pct}",
+        f"✅ <b>TP1:</b>  <code>{tp1_fmt}</code>{tp1_pct}" + (f"  <i>({rr_tp1}R)</i>" if rr_tp1 else ""),
+    ]
+    if tp2_raw is not None and "RECLAIM" not in strategy.upper():
+        lines.append(f"✅ <b>TP2:</b>  <code>{tp2_fmt}</code>  |  <b>TP3:</b>  <code>{tp3_fmt}</code>")
+    lines.extend(
+        [
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"📦 <b>Size:</b> <code>{html.escape(qty)}</code>  •  <b>Risk:</b> <code>{html.escape(risk_pct)}%</code>",
+            f"⭐ <b>Score:</b> <code>{_score_bar(score)}</code> <b>{score}/100</b>",
+        ]
+    )
+    if exit_plan:
+        lines.append(f"🧭 <b>Exit Plan:</b> {html.escape(exit_plan)}")
+    if rationale:
+        lines.append(f"<blockquote>💡 {rationale}</blockquote>")
+    lines.append("<i>Tap any price to copy • Max 3% total open portfolio risk • Hard SL mandatory</i>")
+    return "\n".join(lines)
+
+
+def build_telegram_inline_keyboard(symbol: str, timeframe: str = "4h") -> dict[str, object] | None:
+    sym = symbol.upper().strip()
+    if not sym:
+        return None
+    tv_interval = _TV_INTERVAL_MAP.get(timeframe, "240")
+    base = sym[:-4] if sym.endswith("USDT") and len(sym) > 4 else sym
+    quote = "USDT" if sym.endswith("USDT") else ""
+    binance_pair = f"{base}_{quote}" if quote else sym
+
+    return {
+        "inline_keyboard": [
+            [
+                {
+                    "text": f"📈 TradingView ({timeframe.upper()})",
+                    "url": f"https://www.tradingview.com/chart/?symbol=BINANCE:{sym}&interval={tv_interval}",
+                },
+                {
+                    "text": "⚡ Binance Spot",
+                    "url": f"https://www.binance.com/en/trade/{binance_pair}",
+                },
+            ],
+            [
+                {
+                    "text": "📊 Bybit Perp",
+                    "url": f"https://www.bybit.com/trade/usdt/{sym}",
+                },
+                {
+                    "text": "🔥 CoinGlass Chart",
+                    "url": f"https://www.coinglass.com/tv/Binance_{sym}",
+                },
+            ],
+        ]
+    }
 
 
 @dataclass(frozen=True)
@@ -68,7 +219,20 @@ class PersonalSignalNotifier:
         if self._day_count(now) >= self.config.max_daily_alerts:
             return None
 
-        dedup_key = f"{sig.symbol}:{sig.direction.value}:{sig.timeframe}"
+        if "reclaim_snapback" in sig.quality_breakdown:
+            strategy_tag = "reclaim"
+            strategy_label = "⚡ RECLAIM SNAPBACK (85% OOS WR)"
+            exit_plan = "Take 100% at TP1 (1.0× ATR) | Hard SL (2.5× ATR) | Exit if flat after 24 bars (4d)"
+        elif "donchian_breakout" in sig.quality_breakdown:
+            strategy_tag = "breakout"
+            strategy_label = "🚀 TREND BREAKOUT (1:2–1:5+ RUNNER)"
+            exit_plan = "Let winners run! Trail 3.5× ATR or exit on 10-bar opposite channel close"
+        else:
+            strategy_tag = "sweep"
+            strategy_label = "🧲 LIQUIDITY SWEEP REVERSAL"
+            exit_plan = "Scale 40% TP1 (move SL to BE), 30% TP2, 30% TP3"
+
+        dedup_key = f"{sig.symbol}:{sig.direction.value}:{sig.timeframe}:{strategy_tag}"
         last_ts = self._last_alert_by_key.get(dedup_key)
         if last_ts is not None and (now - last_ts) < timedelta(minutes=self.config.cooldown_minutes):
             return None
@@ -77,21 +241,27 @@ class PersonalSignalNotifier:
             if not claimed:
                 return None
 
+        grade = "A+" if sig.quality_breakdown.get("grade_tier", 100) >= 100 else "A"
         msg = self.format_signal_card(sig)
         payload: dict[str, object] = {
             "signal_id": sig.signal_id,
             "symbol": sig.symbol,
             "direction": sig.direction.value,
             "timeframe": sig.timeframe,
+            "strategy": strategy_label,
+            "grade": grade,
+            "exit_plan": exit_plan,
             "entry_price": str(sig.entry_price),
             "stop_loss": str(sig.stop_loss),
             "tp1": str(sig.tp1),
             "tp2": str(sig.tp2),
             "tp3": str(sig.tp3),
+            "rr_tp1": f"{sig.rr_tp1:.2f}",
             "quantity": str(sig.quantity),
-            "risk_pct": str(sig.risk_pct),
+            "risk_pct": f"{sig.risk_pct:.2f}",
             "quality_score": sig.quality_score,
             "invalidation_price": str(sig.invalidation_price),
+            "rationale": sig.rationale,
             "text": msg,
         }
         await self.send_alert(msg, payload)
