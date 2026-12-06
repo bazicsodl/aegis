@@ -62,7 +62,8 @@ class PersonalSignalNotifier:
     ) -> PersonalAlertDispatch | None:
         if sig.quality_score < self.config.min_quality_score:
             return None
-        if sig.rr_tp1 < self.config.min_rr_tp1:
+        is_high_wr_mr = "reclaim_snapback" in sig.quality_breakdown
+        if not is_high_wr_mr and sig.rr_tp1 < self.config.min_rr_tp1:
             return None
         if self._day_count(now) >= self.config.max_daily_alerts:
             return None

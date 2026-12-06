@@ -1,4 +1,4 @@
-services:
+﻿services:
   timescaledb:
     image: timescale/timescaledb:latest-pg16
     container_name: aegis-timescaledb
@@ -62,6 +62,8 @@ services:
       NEXT_PUBLIC_AEGIS_API_URL: ${NEXT_PUBLIC_AEGIS_API_URL:-http://localhost:8000}
     volumes:
       - ./frontend:/app/frontend
+      - /app/frontend/node_modules
+      - /app/frontend/.next
     ports:
       - "3000:3000"
     command: sh -c "npm install && npm run dev -- -H 0.0.0.0 -p 3000"

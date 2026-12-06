@@ -152,3 +152,82 @@ def test_trend_breakout_signal_triggers_on_confirmed_20bar_breakout():
     tracker = SignalLifecycleTracker()
     tracker.register_signal(sig, reason="Test breakout registration", at=candles[-1].close_time)
     assert tracker.get_status(sig.signal_id) == SignalStatus.CONFIRMED
+
+
+def test_reclaim_snapback_signal_triggers_on_bb_rsi3_dip_and_reclaim():
+    from aegis.intelligence.engine import analyze_market_intelligence
+    from aegis.market_data.models import Candle, Timeframe
+    from aegis.signals.engine import evaluate_mtf_context, generate_reclaim_snapback_signal
+
+    start = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    htf_candles: list[Candle] = []
+    for i in range(60):
+        t0 = start + timedelta(days=i)
+        px = Decimal("40000") + Decimal(i * 120)
+        htf_candles.append(
+            Candle(
+                provider="binance",
+                symbol="BTCUSDT",
+                timeframe=Timeframe.D1,
+                open_time=t0,
+                close_time=t0 + timedelta(days=1),
+                open=px,
+                high=px + Decimal("200"),
+                low=px - Decimal("100"),
+                close=px + Decimal("100"),
+                volume=Decimal("500"),
+                is_closed=True,
+            )
+        )
+
+    ltf_candles: list[Candle] = []
+    for i in range(210):
+        t0 = start + timedelta(hours=4 * i)
+        base = Decimal("42000") + Decimal(i * 25)
+        if i == 207:
+            o, h, l, c = base, base + Decimal("50"), base - Decimal("450"), base - Decimal("400")
+        elif i == 208:
+            # Deep 2-sigma flush below BB_lower and EMA20 - 0.8*ATR, still above EMA200
+            prev_c = ltf_candles[-1].close
+            o, h, l, c = prev_c, prev_c + Decimal("40"), prev_c - Decimal("950"), prev_c - Decimal("900")
+        elif i == 209:
+            # Bullish reclaim confirmation bar
+            prev_c = ltf_candles[-1].close
+            o, h, l, c = prev_c, prev_c + Decimal("450"), prev_c - Decimal("50"), prev_c + Decimal("400")
+        else:
+            o, h, l, c = base, base + Decimal("180"), base - Decimal("140"), base + Decimal("40")
+        ltf_candles.append(
+            Candle(
+                provider="binance",
+                symbol="BTCUSDT",
+                timeframe=Timeframe.H4,
+                open_time=t0,
+                close_time=t0 + timedelta(hours=4),
+                open=o,
+                high=h,
+                low=l,
+                close=c,
+                volume=Decimal("250"),
+                is_closed=True,
+            )
+        )
+
+    snap_4h = analyze_market_intelligence(ltf_candles)
+    snap_1d = analyze_market_intelligence(htf_candles)
+    mtf = evaluate_mtf_context("BTCUSDT", ltf_candles[-1].close_time, {"4h": snap_4h, "1d": snap_1d})
+    spec = InstrumentSpec(provider="binance", symbol="BTCUSDT", base_asset="BTC", quote_asset="USDT")
+    risk_cfg = RiskConfig(account_equity_quote=Decimal("10000"), risk_per_trade_pct=Decimal("1.0"))
+
+    sig = generate_reclaim_snapback_signal(
+        mtf=mtf,
+        setup_timeframe="4h",
+        current_price=ltf_candles[-1].close,
+        spec=spec,
+        risk_cfg=risk_cfg,
+        now=ltf_candles[-1].close_time,
+    )
+    assert isinstance(sig, TradeSignal)
+    assert sig.direction == TradeDirection.LONG
+    assert "reclaim_snapback" in sig.quality_breakdown
+    assert sig.stop_loss < sig.entry_price < sig.tp1
+    assert sig.quality_score >= 82

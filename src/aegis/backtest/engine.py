@@ -10,6 +10,7 @@ from aegis.intelligence.engine import analyze_market_intelligence, compute_atr
 from aegis.market_data.models import Candle, InstrumentSpec
 from aegis.signals.engine import (
     evaluate_mtf_context,
+    generate_reclaim_snapback_signal,
     generate_sweep_reversal_signal,
     generate_trend_breakout_signal,
 )
@@ -43,7 +44,7 @@ def run_candle_replay_backtest(
     warmup_bars: int = 55,
     signal_fn: SignalGeneratorFn | None = None,
     htf_candles_by_tf: dict[str, list[Candle]] | None = None,
-    max_lookback: int = 160,
+    max_lookback: int = 230,
 ) -> BacktestReport:
     """
     Replays closed candles chronologically without lookahead bias.
@@ -67,6 +68,7 @@ def run_candle_replay_backtest(
     remaining_qty = Decimal("0")
     active_sl = Decimal("0")
     best_favorable = Decimal("0")
+    bars_held = 0
     tp1_done = False
     tp2_done = False
     trade_pnl_gross = Decimal("0")
@@ -75,10 +77,12 @@ def run_candle_replay_backtest(
     trade_entry_time: datetime | None = None
     exit_reasons: list[str] = []
 
-    # When a custom signal_fn is injected (e.g., unit tests), always respect fixed TP1/TP2/TP3 exits
-    fixed_tp_enabled = True if signal_fn is not None else bt_cfg.use_fixed_tp_exits
-    trail_mult = None if signal_fn is not None else bt_cfg.trailing_atr_mult
-    ch_exit_n = None if signal_fn is not None else bt_cfg.channel_exit_bars
+    is_reclaim = signal_fn is None and bt_cfg.strategy_mode == "reclaim_snapback"
+    fixed_tp_enabled = True if (signal_fn is not None or is_reclaim) else bt_cfg.use_fixed_tp_exits
+    trail_mult = None if (signal_fn is not None or is_reclaim) else bt_cfg.trailing_atr_mult
+    ch_exit_n = None if (signal_fn is not None or is_reclaim) else bt_cfg.channel_exit_bars
+    max_hold = (bt_cfg.max_hold_bars or 24) if is_reclaim else bt_cfg.max_hold_bars
+    tp1_pct = Decimal("100") if is_reclaim else bt_cfg.tp1_close_pct
 
     htf_cursors: dict[str, int] = {tf: 0 for tf in (htf_candles_by_tf or {})}
 
@@ -110,6 +114,17 @@ def run_candle_replay_backtest(
             current_open_risk_pct=Decimal("1.0") if active_signal else Decimal("0.0"),
             max_leverage=risk_cfg.max_leverage,
         )
+        if bt_cfg.strategy_mode == "reclaim_snapback":
+            res = generate_reclaim_snapback_signal(
+                mtf=mtf,
+                setup_timeframe=history[-1].timeframe.value,
+                current_price=history[-1].close,
+                spec=spec,
+                risk_cfg=dyn_risk,
+                now=history[-1].close_time,
+            )
+            return res if isinstance(res, TradeSignal) else None
+
         if bt_cfg.strategy_mode == "sweep_reversal":
             res = generate_sweep_reversal_signal(
                 mtf=mtf,
@@ -140,6 +155,7 @@ def run_candle_replay_backtest(
 
         if active_signal is not None and remaining_qty > Decimal("0"):
             sig = active_signal
+            bars_held += 1
             sl_hit = (
                 (sig.direction == TradeDirection.LONG and bar.low <= active_sl)
                 or (sig.direction == TradeDirection.SHORT and bar.high >= active_sl)
@@ -165,8 +181,12 @@ def run_candle_replay_backtest(
                             or (sig.direction == TradeDirection.SHORT and bar.low <= sig.tp1)
                         )
                         if tp1_hit:
-                            part_qty = (sig.quantity * (bt_cfg.tp1_close_pct / Decimal("100"))).quantize(
-                                spec.qty_step, rounding=ROUND_DOWN
+                            part_qty = (
+                                remaining_qty
+                                if tp1_pct >= Decimal("100")
+                                else (sig.quantity * (tp1_pct / Decimal("100"))).quantize(
+                                    spec.qty_step, rounding=ROUND_DOWN
+                                )
                             )
                             part_qty = min(part_qty, remaining_qty)
                             if part_qty > Decimal("0"):
@@ -251,6 +271,21 @@ def run_candle_replay_backtest(
                         remaining_qty = Decimal("0")
                         exit_reasons.append("CH_EXIT")
 
+                # Time-stop exit (e.g. 24-bar max hold for mean-reversion snapback)
+                if remaining_qty > Decimal("0") and max_hold is not None and bars_held >= max_hold:
+                    exit_px = _apply_slippage_and_spread(bar.close, sig.direction, is_entry=False, cfg=bt_cfg)
+                    leg_pnl = (
+                        (exit_px - trade_entry_px) * remaining_qty
+                        if sig.direction == TradeDirection.LONG
+                        else (trade_entry_px - exit_px) * remaining_qty
+                    )
+                    leg_fee = _fee_for_notional(exit_px * remaining_qty, bt_cfg)
+                    trade_pnl_gross += leg_pnl
+                    trade_fees += leg_fee
+                    equity += leg_pnl - leg_fee
+                    remaining_qty = Decimal("0")
+                    exit_reasons.append("TIME_EXIT")
+
                 # Chandelier ATR trailing stop update for next bar
                 if remaining_qty > Decimal("0") and trail_mult is not None:
                     cur_atr = compute_atr(history_slice, period=14)
@@ -299,6 +334,7 @@ def run_candle_replay_backtest(
                 remaining_qty = candidate.quantity
                 active_sl = candidate.stop_loss
                 best_favorable = bar.high if candidate.direction == TradeDirection.LONG else bar.low
+                bars_held = 0
                 tp1_done = False
                 tp2_done = False
                 trade_pnl_gross = Decimal("0")

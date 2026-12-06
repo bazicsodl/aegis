@@ -13,6 +13,7 @@ from aegis.signals.engine import (
     SignalGenerationRejection,
     SignalLifecycleTracker,
     evaluate_mtf_context,
+    generate_reclaim_snapback_signal,
     generate_sweep_reversal_signal,
     generate_trend_breakout_signal,
 )
@@ -79,6 +80,14 @@ class MultiTimeframeSignalScanner:
             snapshots_by_tf=snapshots,
         )
 
+        reclaim_outcome = generate_reclaim_snapback_signal(
+            mtf=mtf_ctx,
+            setup_timeframe=setup_timeframe.value,
+            current_price=current_price,
+            spec=spec,
+            risk_cfg=risk_cfg,
+            now=now,
+        )
         breakout_outcome = generate_trend_breakout_signal(
             mtf=mtf_ctx,
             setup_timeframe=setup_timeframe.value,
@@ -97,7 +106,7 @@ class MultiTimeframeSignalScanner:
         )
 
         valid_signals = [
-            s for s in (breakout_outcome, sweep_outcome) if isinstance(s, TradeSignal)
+            s for s in (reclaim_outcome, breakout_outcome, sweep_outcome) if isinstance(s, TradeSignal)
         ]
         if valid_signals:
             best = max(valid_signals, key=lambda s: s.quality_score)

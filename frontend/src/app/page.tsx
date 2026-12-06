@@ -167,6 +167,7 @@ export default function AegisTerminalPage() {
   const [scanResult, setScanResult] = useState<SignalScanResponse | null>(null);
   const [activeSignals, setActiveSignals] = useState<ActiveSignalItem[]>([]);
   const [backtestResult, setBacktestResult] = useState<BacktestResponse | null>(null);
+  const [backtestStrategy, setBacktestStrategy] = useState<"auto" | "reclaim_snapback" | "trend_breakout">("auto");
 
   const [orderDirection, setOrderDirection] = useState<"long" | "short">("long");
   const [orderQty, setOrderQty] = useState("0.100");
@@ -367,6 +368,7 @@ export default function AegisTerminalPage() {
           risk_per_trade_pct: riskPct,
           fee_bps: "5.5",
           slippage_bps: "2.0",
+          strategy_mode: backtestStrategy,
         }),
       });
       const body = await res.json().catch(() => ({}));
@@ -649,14 +651,26 @@ export default function AegisTerminalPage() {
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-emerald-400">CANDLE REPLAY BACKTEST</h2>
-            <button
-              onClick={handleRunBacktest}
-              className="bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-1 rounded text-xs"
-            >
-              Run Backtest
-            </button>
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="Backtest Strategy"
+                value={backtestStrategy}
+                onChange={(e) => setBacktestStrategy(e.target.value as "auto" | "reclaim_snapback" | "trend_breakout")}
+                className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px]"
+              >
+                <option value="auto">Auto (4h 80%+ WR / 1d Trend)</option>
+                <option value="reclaim_snapback">Reclaim Snapback (80%+ WR)</option>
+                <option value="trend_breakout">Trend Breakout (Runner)</option>
+              </select>
+              <button
+                onClick={handleRunBacktest}
+                className="bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-1 rounded text-xs"
+              >
+                Run Backtest
+              </button>
+            </div>
           </div>
 
           {backtestResult ? (

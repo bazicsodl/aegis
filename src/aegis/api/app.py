@@ -678,6 +678,10 @@ def create_app(
             if h_bars:
                 htf_candles[htf.value] = h_bars
 
+        resolved_mode = req.strategy_mode
+        if resolved_mode == "auto":
+            resolved_mode = "reclaim_snapback" if req.timeframe in {Timeframe.H4, Timeframe.H1} else "trend_breakout"
+
         report = run_candle_replay_backtest(
             candles=candles,
             spec=spec,
@@ -689,7 +693,9 @@ def create_app(
                 initial_equity=req.initial_equity,
                 fee_bps=req.fee_bps,
                 slippage_bps=req.slippage_bps,
+                strategy_mode=resolved_mode,
             ),
+            warmup_bars=205 if (resolved_mode == "reclaim_snapback" and len(candles) >= 210) else 55,
             htf_candles_by_tf=htf_candles or None,
         )
         return {
@@ -1155,6 +1161,7 @@ class BacktestRequest(BaseModel):
     risk_per_trade_pct: Decimal = Field(default=Decimal("1.0"), gt=Decimal("0"), le=Decimal("5.0"))
     fee_bps: Decimal = Decimal("5.5")
     slippage_bps: Decimal = Decimal("2.0")
+    strategy_mode: str = "auto"
 
 
 class PaperOrderRequest(BaseModel):

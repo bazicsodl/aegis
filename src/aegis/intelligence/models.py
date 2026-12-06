@@ -65,11 +65,20 @@ class MarketIntelligenceSnapshot:
     structure_events: list[StructureEvent]
     recent_sweeps: list[LiquiditySweep]
     latest_close: Decimal | None = None
+    latest_open: Decimal | None = None
     ema_20: Decimal | None = None
     ema_50: Decimal | None = None
     ema_100: Decimal | None = None
+    ema_200: Decimal | None = None
     adx_14: Decimal | None = None
+    rsi_3: Decimal | None = None
     donchian_high_20: Decimal | None = None
     donchian_low_20: Decimal | None = None
     donchian_high_10: Decimal | None = None
     donchian_low_10: Decimal | None = None
+    prev_close: Decimal | None = None
+    prev_rsi_3: Decimal | None = None
+    prev_ema_20: Decimal | None = None
+    prev_atr_14: Decimal | None = None
+    prev_bb_upper_20: Decimal | None = None
+    prev_bb_lower_20: Decimal | None = None

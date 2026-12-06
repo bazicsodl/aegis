@@ -172,6 +172,21 @@ def compute_donchian_prior(candles: list[Candle], period: int) -> tuple[Decimal 
     return max(c.high for c in window), min(c.low for c in window)
 
 
+def compute_bollinger_bands(
+    candles: list[Candle],
+    period: int = 20,
+    num_std: Decimal = Decimal("2.0"),
+) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    """Computes (upper, mid, lower) Bollinger Bands ending on the last candle of `candles`."""
+    if len(candles) < period:
+        return None, None, None
+    closes = [c.close for c in candles[-period:]]
+    mean = sum(closes, Decimal("0")) / Decimal(period)
+    variance = sum(((x - mean) * (x - mean) for x in closes), Decimal("0")) / Decimal(period)
+    std = variance.sqrt() if variance > Decimal("0") else Decimal("0")
+    return mean + num_std * std, mean, mean - num_std * std
+
+
 def analyze_market_intelligence(
     candles: list[Candle],
     swing_lookback: int = 3,
@@ -273,9 +288,18 @@ def analyze_market_intelligence(
     ema_20 = compute_ema(candles, 20)
     ema_50 = compute_ema(candles, 50)
     ema_100 = compute_ema(candles, 100)
+    ema_200 = compute_ema(candles, 200)
     adx_14 = compute_adx(candles, 14)
+    rsi_3 = compute_rsi(candles, period=3)
     don_hi_20, don_lo_20 = compute_donchian_prior(candles, 20)
     don_hi_10, don_lo_10 = compute_donchian_prior(candles, 10)
+
+    prev_candles = candles[:-1] if len(candles) >= 2 else []
+    prev_close = prev_candles[-1].close if prev_candles else None
+    prev_rsi_3 = compute_rsi(prev_candles, period=3) if len(prev_candles) >= 4 else None
+    prev_ema_20 = compute_ema(prev_candles, 20) if len(prev_candles) >= 20 else None
+    prev_atr_14 = compute_atr(prev_candles, period=14) if len(prev_candles) >= 15 else None
+    prev_bb_u, _, prev_bb_l = compute_bollinger_bands(prev_candles, period=20, num_std=Decimal("2.0")) if len(prev_candles) >= 20 else (None, None, None)
 
     return MarketIntelligenceSnapshot(
         symbol=latest.symbol,
@@ -293,12 +317,21 @@ def analyze_market_intelligence(
         structure_events=structure_events,
         recent_sweeps=sweeps,
         latest_close=latest.close,
+        latest_open=latest.open,
         ema_20=ema_20,
         ema_50=ema_50,
         ema_100=ema_100,
+        ema_200=ema_200,
         adx_14=adx_14,
+        rsi_3=rsi_3,
         donchian_high_20=don_hi_20,
         donchian_low_20=don_lo_20,
         donchian_high_10=don_hi_10,
         donchian_low_10=don_lo_10,
+        prev_close=prev_close,
+        prev_rsi_3=prev_rsi_3,
+        prev_ema_20=prev_ema_20,
+        prev_atr_14=prev_atr_14,
+        prev_bb_upper_20=prev_bb_u,
+        prev_bb_lower_20=prev_bb_l,
     )

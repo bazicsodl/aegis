@@ -81,7 +81,7 @@ async def run_scan(state_file: Path, dry_run: bool = False) -> int:
             candles = await provider.fetch_historical_candles(
                 symbol=sym,
                 timeframe=tf,
-                limit=200,
+                limit=260,
                 market_type=MarketType.SPOT,
                 now=now,
             )

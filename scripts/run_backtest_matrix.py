@@ -71,10 +71,18 @@ async def fetch_paginated_candles(
     return ordered[-total_bars:]
 
 
-async def run_is_oos_report(tf: Timeframe, total_bars: int, htf: Timeframe | None = None) -> None:
-    print(f"\n=== PRODUCTION AEGIS ENGINE | {tf.value} ({total_bars} bars) | 60% IS / 40% OOS + 500x Monte Carlo ===", flush=True)
+async def run_is_oos_report(
+    tf: Timeframe,
+    total_bars: int,
+    strategy_mode: str = "trend_breakout",
+    htf: Timeframe | None = None,
+) -> None:
+    print(
+        f"\n=== PRODUCTION AEGIS ENGINE | {strategy_mode.upper()} | {tf.value} ({total_bars} bars) | 60% IS / 40% OOS + 500x Monte Carlo ===",
+        flush=True,
+    )
     header = (
-        f"{'SYMBOL':<9} {'IS_TR':>5} {'IS_PF':>6} {'IS_RET%':>8} {'IS_DD%':>7} | "
+        f"{'SYMBOL':<9} {'IS_TR':>5} {'IS_WR%':>6} {'IS_PF':>6} {'IS_RET%':>8} {'IS_DD%':>7} | "
         f"{'OOS_TR':>6} {'OOS_WR%':>7} {'OOS_PF':>6} {'OOS_R':>6} {'OOS_RET%':>8} {'OOS_DD%':>7} | {'MC_P05($)':>10}"
     )
     print(header, flush=True)
@@ -86,14 +94,17 @@ async def run_is_oos_report(tf: Timeframe, total_bars: int, htf: Timeframe | Non
         fee_bps=Decimal("5.5"),
         slippage_bps=Decimal("2.0"),
         spread_bps=Decimal("1.0"),
-        strategy_mode="trend_breakout",
-        trailing_atr_mult=Decimal("3.5"),
-        channel_exit_bars=10,
-        use_fixed_tp_exits=False,
+        strategy_mode=strategy_mode,
+        trailing_atr_mult=Decimal("3.5") if strategy_mode == "trend_breakout" else None,
+        channel_exit_bars=10 if strategy_mode == "trend_breakout" else None,
+        use_fixed_tp_exits=strategy_mode == "reclaim_snapback",
+        max_hold_bars=24 if strategy_mode == "reclaim_snapback" else None,
     )
+    warmup = 205 if strategy_mode == "reclaim_snapback" else 55
 
     is_pos = 0
     oos_pos = 0
+    oos_wrs: list[Decimal] = []
     all_oos_pnls: list[Decimal] = []
 
     async with aiohttp.ClientSession() as session:
@@ -121,53 +132,59 @@ async def run_is_oos_report(tf: Timeframe, total_bars: int, htf: Timeframe | Non
                 spec=spec,
                 risk_cfg=risk_cfg,
                 bt_cfg=bt_cfg,
-                warmup_bars=55,
+                warmup_bars=warmup,
                 htf_candles_by_tf=htf_map,
             )
             rep_oos = run_candle_replay_backtest(
-                candles=candles[split - 55 :],
+                candles=candles[split - warmup :],
                 spec=spec,
                 risk_cfg=risk_cfg,
                 bt_cfg=bt_cfg,
-                warmup_bars=55,
+                warmup_bars=warmup,
                 htf_candles_by_tf=htf_map,
             )
             oos_pnls = [t.realized_pnl_quote for t in rep_oos.trades]
             all_oos_pnls.extend(oos_pnls)
+            if rep_oos.total_trades > 0:
+                oos_wrs.append(rep_oos.win_rate_pct)
             mc = run_monte_carlo_trade_resample(oos_pnls, initial_equity=Decimal("10000"), simulations=500, seed=42)
 
-            is_ret = (rep_is.net_profit / Decimal("100"))
-            oos_ret = (rep_oos.net_profit / Decimal("100"))
+            is_ret = rep_is.net_profit / Decimal("100")
+            oos_ret = rep_oos.net_profit / Decimal("100")
             if rep_is.net_profit > 0:
                 is_pos += 1
             if rep_oos.net_profit > 0:
                 oos_pos += 1
 
             print(
-                f"{sym:<9} {rep_is.total_trades:>5} {_fmt(rep_is.profit_factor):>6} {is_ret:>+8.2f} {_fmt(rep_is.max_drawdown_pct):>7} | "
+                f"{sym:<9} {rep_is.total_trades:>5} {_fmt(rep_is.win_rate_pct):>6} {_fmt(rep_is.profit_factor):>6} {is_ret:>+8.2f} {_fmt(rep_is.max_drawdown_pct):>7} | "
                 f"{rep_oos.total_trades:>6} {_fmt(rep_oos.win_rate_pct):>7} {_fmt(rep_oos.profit_factor):>6} "
                 f"{rep_oos.avg_r_multiple:>+6.2f} {oos_ret:>+8.2f} {_fmt(rep_oos.max_drawdown_pct):>7} | {_fmt(mc.p05_final_equity):>10}",
                 flush=True,
             )
 
     mc_all = run_monte_carlo_trade_resample(all_oos_pnls, initial_equity=Decimal("10000"), simulations=500, seed=42)
+    avg_oos_wr = (sum(oos_wrs, Decimal("0")) / Decimal(len(oos_wrs))) if oos_wrs else Decimal("0")
     print("-" * len(header), flush=True)
     print(
-        f"Portfolio Summary ({tf.value}): IS positive={is_pos}/5 | OOS positive={oos_pos}/5 | "
-        f"Combined OOS trades={len(all_oos_pnls)} | MC Median=${_fmt(mc_all.median_final_equity)} | "
-        f"MC P05=${_fmt(mc_all.p05_final_equity)} | MC P95 MaxDD={_fmt(mc_all.p95_max_drawdown_pct)}%",
+        f"Portfolio Summary ({strategy_mode} {tf.value}): IS positive={is_pos}/5 | OOS positive={oos_pos}/5 | "
+        f"OOS Trades={len(all_oos_pnls)} | Avg OOS WR={_fmt(avg_oos_wr)}% | "
+        f"MC Median=${_fmt(mc_all.median_final_equity)} | MC P05=${_fmt(mc_all.p05_final_equity)} | MC P95 MaxDD={_fmt(mc_all.p95_max_drawdown_pct)}%",
         flush=True,
     )
 
 
-async def main(bars_1d: int, bars_4h: int) -> None:
-    await run_is_oos_report(Timeframe.D1, bars_1d, htf=None)
-    await run_is_oos_report(Timeframe.H4, bars_4h, htf=Timeframe.D1)
+async def main(mode: str, bars_1d: int, bars_4h: int) -> None:
+    if mode in ("all", "reclaim"):
+        await run_is_oos_report(Timeframe.H4, bars_4h, strategy_mode="reclaim_snapback", htf=Timeframe.D1)
+    if mode in ("all", "trend"):
+        await run_is_oos_report(Timeframe.D1, bars_1d, strategy_mode="trend_breakout", htf=None)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Verify production AEGIS strategy IS/OOS + Monte Carlo.")
+    parser = argparse.ArgumentParser(description="Verify production AEGIS strategies IS/OOS + Monte Carlo.")
+    parser.add_argument("--mode", choices=["all", "reclaim", "trend"], default="all")
     parser.add_argument("--bars-1d", type=int, default=1500)
-    parser.add_argument("--bars-4h", type=int, default=2000)
+    parser.add_argument("--bars-4h", type=int, default=3500)
     args = parser.parse_args()
-    asyncio.run(main(bars_1d=args.bars_1d, bars_4h=args.bars_4h))
+    asyncio.run(main(mode=args.mode, bars_1d=args.bars_1d, bars_4h=args.bars_4h))

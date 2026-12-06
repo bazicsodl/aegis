@@ -18,10 +18,11 @@ class BacktestConfig:
     tp2_close_pct: Decimal = Decimal("30")       # % of position closed at TP2
     tp3_close_pct: Decimal = Decimal("30")       # % of position closed at TP3
     move_sl_to_breakeven_on_tp1: bool = True
-    strategy_mode: str = "trend_breakout"        # "trend_breakout" | "sweep_reversal"
+    strategy_mode: str = "trend_breakout"        # "reclaim_snapback" | "trend_breakout" | "sweep_reversal"
     trailing_atr_mult: Decimal | None = Decimal("3.5")
     channel_exit_bars: int | None = 10
     use_fixed_tp_exits: bool = False             # Trend runner exits via channel/ATR trail when False
+    max_hold_bars: int | None = None             # Optional time stop (e.g. 24 bars for reclaim_snapback)
 
 
 @dataclass
