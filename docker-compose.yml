@@ -1,0 +1,72 @@
+services:
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: aegis-timescaledb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aegis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aegis}
+      POSTGRES_DB: ${POSTGRES_DB:-aegis}
+    ports:
+      - "5433:5432"
+    volumes:
+      - aegis_pgdata:/var/lib/postgresql/data
+      - ./sql/001_aegis_schema.sql:/docker-entrypoint-initdb.d/001_aegis_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aegis} -d ${POSTGRES_DB:-aegis}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: aegis-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aegis-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      AEGIS_ENABLE_STORAGE: "true"
+      AEGIS_DATABASE_URL: postgresql://${POSTGRES_USER:-aegis}:${POSTGRES_PASSWORD:-aegis}@timescaledb:5432/${POSTGRES_DB:-aegis}
+      AEGIS_REDIS_URL: redis://redis:6379/0
+      AEGIS_AUTO_START_FEED: "true"
+      AEGIS_AUTO_SCAN_ALERTS: "true"
+      AEGIS_CORS_ORIGINS: ${AEGIS_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+    ports:
+      - "8000:8000"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: node:20-alpine
+    container_name: aegis-frontend
+    restart: unless-stopped
+    working_dir: /app/frontend
+    environment:
+      NEXT_PUBLIC_AEGIS_API_URL: ${NEXT_PUBLIC_AEGIS_API_URL:-http://localhost:8000}
+    volumes:
+      - ./frontend:/app/frontend
+    ports:
+      - "3000:3000"
+    command: sh -c "npm install && npm run dev -- -H 0.0.0.0 -p 3000"
+    depends_on:
+      - api
+
+volumes:
+  aegis_pgdata:

@@ -1,0 +1,33 @@
+# render.yaml — Optional Free Cloud Web Service Blueprint (Render.com)
+services:
+  - type: web
+    name: aegis-trading-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: AEGIS_ENABLE_STORAGE
+        value: "false"
+      - key: AEGIS_FEED_PROVIDER
+        value: "binance"
+      - key: AEGIS_BINANCE_SPOT_BASE_URL
+        value: "https://data-api.binance.vision"
+      - key: AEGIS_FEED_SYMBOLS
+        value: "BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT,DOGEUSDT"
+      - key: AEGIS_FEED_TIMEFRAMES
+        value: "15m,1h,4h,1d"
+      - key: AEGIS_FEED_LIMIT
+        value: "500"
+      - key: AEGIS_FEED_POLL_SECONDS
+        value: "60"
+      - key: AEGIS_AUTO_START_FEED
+        value: "true"
+      - key: AEGIS_AUTO_SCAN_ALERTS
+        value: "true"
+      - key: AEGIS_TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: AEGIS_TELEGRAM_CHAT_ID
+        sync: false
+      - key: AEGIS_CORS_ORIGINS
+        value: "http://localhost:3000"

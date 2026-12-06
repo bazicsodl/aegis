@@ -1,0 +1,46 @@
+name: AEGIS 24/7 Telegram Signal Scanner
+
+on:
+  schedule:
+    # Runs automatically every 15 minutes (24/7, free on GitHub Actions)
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  scan-and-alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout AEGIS
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install AEGIS
+        run: pip install --no-cache-dir .
+
+      - name: Restore Alert Cooldown State
+        uses: actions/cache@v4
+        with:
+          path: .aegis_cache
+          key: aegis-alert-state-${{ github.run_id }}
+          restore-keys: |
+            aegis-alert-state-
+
+      - name: Run Live Multi-Timeframe Signal Scan
+        env:
+          AEGIS_TELEGRAM_BOT_TOKEN: ${{ secrets.AEGIS_TELEGRAM_BOT_TOKEN }}
+          AEGIS_TELEGRAM_CHAT_ID: ${{ secrets.AEGIS_TELEGRAM_CHAT_ID }}
+          AEGIS_DISCORD_WEBHOOK_URL: ${{ secrets.AEGIS_DISCORD_WEBHOOK_URL }}
+          AEGIS_FEED_SYMBOLS: "BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT,DOGEUSDT"
+          AEGIS_ALERT_MIN_SCORE: "75"
+          AEGIS_ALERT_MIN_RR: "1.5"
+          AEGIS_ALERT_COOLDOWN_MINUTES: "240"
+          AEGIS_ALERT_MAX_DAILY: "12"
+          AEGIS_ALERT_EQUITY_QUOTE: "10000"
+          AEGIS_ALERT_RISK_PCT: "1.0"
+        run: python scripts/run_cloud_scan.py --state-file .aegis_cache/alert_state.json
