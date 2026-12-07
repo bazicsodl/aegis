@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 import html
+import os
+import re
 from typing import Awaitable, Callable
 
 from aegis.market_data.models import InstrumentSpec, Timeframe
@@ -168,6 +170,24 @@ def format_telegram_radar_card(
         ]
     )
     return "\n".join(lines)
+
+
+def parse_telegram_chat_ids(raw: str | None = None) -> list[str]:
+    """
+    Parses one or more Telegram chat IDs from AEGIS_TELEGRAM_CHAT_ID / AEGIS_TELEGRAM_CHAT_IDS
+    (comma-, semicolon-, or whitespace-separated), deduplicating while preserving order.
+    Supports personal DMs, group IDs (negative), and channel IDs (-100...).
+    """
+    if raw is None:
+        parts = [
+            os.getenv("AEGIS_TELEGRAM_CHAT_ID", ""),
+            os.getenv("AEGIS_TELEGRAM_CHAT_IDS", ""),
+        ]
+        combined = ",".join(p for p in parts if p)
+    else:
+        combined = raw
+    tokens = [tok.strip() for tok in re.split(r"[,;\s]+", combined) if tok.strip()]
+    return list(dict.fromkeys(tokens))
 
 
 def build_telegram_inline_keyboard(symbol: str, timeframe: str = "4h") -> dict[str, object] | None:

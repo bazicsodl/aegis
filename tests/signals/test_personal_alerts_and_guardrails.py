@@ -405,3 +405,11 @@ def test_telegram_4h_radar_card_formatting():
     assert "🟢 <b>SOL</b>" in html_card
     assert "&lt; 40,832.87" in html_card
     assert "&gt; 72.890" in html_card
+
+
+def test_parse_multiple_telegram_chat_ids(monkeypatch: pytest.MonkeyPatch):
+    from aegis.signals.personal_alerts import parse_telegram_chat_ids
+
+    monkeypatch.setenv("AEGIS_TELEGRAM_CHAT_ID", "111111, -1002222222, 111111")
+    monkeypatch.setenv("AEGIS_TELEGRAM_CHAT_IDS", "333333; -1002222222")
+    assert parse_telegram_chat_ids() == ["111111", "-1002222222", "333333"]

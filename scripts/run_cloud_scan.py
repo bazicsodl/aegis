@@ -28,6 +28,7 @@ from aegis.signals.personal_alerts import (
     PersonalSignalNotifier,
     _fmt_card_price,
     format_telegram_radar_card,
+    parse_telegram_chat_ids,
 )
 from aegis.signals.scanner import MultiTimeframeSignalScanner
 
@@ -58,38 +59,46 @@ def _load_state(path: Path) -> dict[str, object]:
 
 async def _send_telegram_html(html_text: str) -> None:
     tg_token = os.getenv("AEGIS_TELEGRAM_BOT_TOKEN", "").strip()
-    tg_chat_id = os.getenv("AEGIS_TELEGRAM_CHAT_ID", "").strip()
-    if not (tg_token and tg_chat_id):
+    tg_chat_ids = parse_telegram_chat_ids()
+    if not (tg_token and tg_chat_ids):
         return
     url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
-    body = {
-        "chat_id": tg_chat_id,
-        "text": html_text,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True,
-        "reply_markup": {
-            "inline_keyboard": [
-                [
-                    {
-                        "text": "📈 BTC 4H Chart",
-                        "url": "https://www.tradingview.com/chart/?symbol=BINANCE:BTCUSDT&interval=240",
-                    },
-                    {
-                        "text": "📈 ETH 4H Chart",
-                        "url": "https://www.tradingview.com/chart/?symbol=BINANCE:ETHUSDT&interval=240",
-                    },
-                    {
-                        "text": "📈 SOL 4H Chart",
-                        "url": "https://www.tradingview.com/chart/?symbol=BINANCE:SOLUSDT&interval=240",
-                    },
-                ]
+    reply_markup = {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "📈 BTC 4H Chart",
+                    "url": "https://www.tradingview.com/chart/?symbol=BINANCE:BTCUSDT&interval=240",
+                },
+                {
+                    "text": "📈 ETH 4H Chart",
+                    "url": "https://www.tradingview.com/chart/?symbol=BINANCE:ETHUSDT&interval=240",
+                },
+                {
+                    "text": "📈 SOL 4H Chart",
+                    "url": "https://www.tradingview.com/chart/?symbol=BINANCE:SOLUSDT&interval=240",
+                },
             ]
-        },
+        ]
     }
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
-        async with session.post(url, json=body) as resp:
-            if resp.status >= 400:
-                print(f"WARN: Telegram radar failed ({resp.status}): {await resp.text()}", flush=True)
+        for chat_id in tg_chat_ids:
+            body = {
+                "chat_id": chat_id,
+                "text": html_text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+                "reply_markup": reply_markup,
+            }
+            try:
+                async with session.post(url, json=body) as resp:
+                    if resp.status >= 400:
+                        print(
+                            f"WARN: Telegram radar failed for chat_id={chat_id} ({resp.status}): {await resp.text()}",
+                            flush=True,
+                        )
+            except Exception as exc:
+                print(f"WARN: Telegram radar error for chat_id={chat_id}: {exc}", flush=True)
 
 
 def _save_state(path: Path, state: dict[str, object]) -> None:

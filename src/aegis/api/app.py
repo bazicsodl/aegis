@@ -33,6 +33,7 @@ from aegis.signals.personal_alerts import (
     PersonalSignalNotifier,
     build_telegram_inline_keyboard,
     format_telegram_html_card,
+    parse_telegram_chat_ids,
 )
 from aegis.signals.scanner import MultiTimeframeSignalScanner
 from aegis.storage.factories import (
@@ -166,30 +167,38 @@ async def _dispatch_personal_alert(message: str, payload: dict[str, object]) -> 
     Discord webhook, and/or generic JSON webhook) when env vars are set.
     """
     tg_token = os.getenv("AEGIS_TELEGRAM_BOT_TOKEN", "").strip()
-    tg_chat_id = os.getenv("AEGIS_TELEGRAM_CHAT_ID", "").strip()
+    tg_chat_ids = parse_telegram_chat_ids()
     discord_url = os.getenv("AEGIS_DISCORD_WEBHOOK_URL", "").strip()
     webhook_url = os.getenv("AEGIS_ALERT_WEBHOOK_URL", "").strip()
 
-    if tg_token and tg_chat_id or discord_url or webhook_url:
+    if (tg_token and tg_chat_ids) or discord_url or webhook_url:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-            if tg_token and tg_chat_id:
+            if tg_token and tg_chat_ids:
                 url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
                 html_card = format_telegram_html_card(payload, fallback_text=message)
-                tg_body: dict[str, object] = {
-                    "chat_id": tg_chat_id,
-                    "text": html_card,
-                    "parse_mode": "HTML",
-                    "disable_web_page_preview": True,
-                }
                 sym_str = str(payload.get("symbol") or "").strip()
                 tf_str = str(payload.get("timeframe") or "4h").strip()
-                if sym_str:
-                    kb = build_telegram_inline_keyboard(sym_str, tf_str)
+                kb = build_telegram_inline_keyboard(sym_str, tf_str) if sym_str else None
+                for chat_id in tg_chat_ids:
+                    tg_body: dict[str, object] = {
+                        "chat_id": chat_id,
+                        "text": html_card,
+                        "parse_mode": "HTML",
+                        "disable_web_page_preview": True,
+                    }
                     if kb is not None:
                         tg_body["reply_markup"] = kb
-                async with session.post(url, json=tg_body) as resp:
-                    if resp.status >= 400:
-                        logger.warning("Telegram alert failed (%s): %s", resp.status, await resp.text())
+                    try:
+                        async with session.post(url, json=tg_body) as resp:
+                            if resp.status >= 400:
+                                logger.warning(
+                                    "Telegram alert failed for chat_id=%s (%s): %s",
+                                    chat_id,
+                                    resp.status,
+                                    await resp.text(),
+                                )
+                    except Exception as exc:
+                        logger.warning("Telegram alert error for chat_id=%s: %s", chat_id, exc)
             if discord_url:
                 discord_body = {"content": f"```\n{message}\n```"}
                 async with session.post(discord_url, json=discord_body) as resp:
@@ -206,7 +215,7 @@ def _alert_channel_status() -> dict[str, bool]:
     return {
         "telegram_configured": bool(
             os.getenv("AEGIS_TELEGRAM_BOT_TOKEN", "").strip()
-            and os.getenv("AEGIS_TELEGRAM_CHAT_ID", "").strip()
+            and parse_telegram_chat_ids()
         ),
         "discord_configured": bool(os.getenv("AEGIS_DISCORD_WEBHOOK_URL", "").strip()),
         "webhook_configured": bool(os.getenv("AEGIS_ALERT_WEBHOOK_URL", "").strip()),
@@ -999,9 +1008,15 @@ def create_app(
     @application.get("/alerts/telegram/status")
     async def telegram_bot_status() -> dict:
         token = os.getenv("AEGIS_TELEGRAM_BOT_TOKEN", "").strip()
-        chat_id = os.getenv("AEGIS_TELEGRAM_CHAT_ID", "").strip()
+        chat_ids = parse_telegram_chat_ids()
         if not token:
-            return {"configured": False, "chat_id_set": bool(chat_id), "bot_username": None, "ok": False}
+            return {
+                "configured": False,
+                "chat_id_set": bool(chat_ids),
+                "chat_id_count": len(chat_ids),
+                "bot_username": None,
+                "ok": False,
+            }
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
                 async with session.get(f"https://api.telegram.org/bot{token}/getMe") as resp:
@@ -1009,13 +1024,15 @@ def create_app(
             if data.get("ok"):
                 return {
                     "configured": True,
-                    "chat_id_set": bool(chat_id),
+                    "chat_id_set": bool(chat_ids),
+                    "chat_id_count": len(chat_ids),
                     "bot_username": data["result"].get("username"),
                     "ok": True,
                 }
             return {
                 "configured": True,
-                "chat_id_set": bool(chat_id),
+                "chat_id_set": bool(chat_ids),
+                "chat_id_count": len(chat_ids),
                 "bot_username": None,
                 "ok": False,
                 "error": data.get("description", "Invalid token"),
@@ -1023,7 +1040,8 @@ def create_app(
         except Exception as exc:
             return {
                 "configured": True,
-                "chat_id_set": bool(chat_id),
+                "chat_id_set": bool(chat_ids),
+                "chat_id_count": len(chat_ids),
                 "bot_username": None,
                 "ok": False,
                 "error": str(exc),
