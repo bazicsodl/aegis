@@ -387,3 +387,21 @@ def test_telegram_html_card_and_inline_chart_buttons():
     assert "https://www.tradingview.com/chart/?symbol=BINANCE:SOLUSDT&interval=240" == rows[0][0]["url"]
     assert "https://www.binance.com/en/trade/SOL_USDT" == rows[0][1]["url"]
     assert "https://www.bybit.com/trade/usdt/SOLUSDT" == rows[1][0]["url"]
+
+
+def test_telegram_4h_radar_card_formatting():
+    from aegis.signals.personal_alerts import format_telegram_radar_card
+
+    html_card = format_telegram_radar_card(
+        as_of_label="2026-12-06 08:00 UTC",
+        entries=[
+            {"symbol": "BTCUSDT", "bias": "bearish", "close": "44012.56", "adx": "56", "rsi3": "58", "trigger": "SHORT BO < 40,832.87"},
+            {"symbol": "SOLUSDT", "bias": "bullish", "close": "59.29", "adx": "49", "rsi3": "72", "trigger": "LONG BO > 72.890"},
+        ],
+        signals_fired=0,
+    )
+    assert "<b>AEGIS 4H MARKET RADAR</b>" in html_card
+    assert "🔴 <b>BTC</b>" in html_card
+    assert "🟢 <b>SOL</b>" in html_card
+    assert "&lt; 40,832.87" in html_card
+    assert "&gt; 72.890" in html_card

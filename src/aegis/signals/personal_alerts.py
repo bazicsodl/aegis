@@ -130,6 +130,46 @@ def format_telegram_html_card(payload: dict[str, object], fallback_text: str = "
     return "\n".join(lines)
 
 
+def format_telegram_radar_card(
+    as_of_label: str,
+    entries: list[dict[str, object]],
+    signals_fired: int = 0,
+) -> str:
+    """
+    Renders a clean 4-Hour Market Radar heartbeat card showing live bias, close,
+    ADX, RSI(3), and nearest trigger levels for every monitored symbol.
+    """
+    status_line = (
+        f"🚨 <b>{signals_fired} Signal(s) Dispatched This Bar</b>"
+        if signals_fired > 0
+        else "✅ <b>All Systems Live • Waiting for A-Grade Setup</b>"
+    )
+    lines = [
+        f"📡 <b>AEGIS 4H MARKET RADAR</b>  •  <code>{html.escape(as_of_label)}</code>",
+        status_line,
+        "━━━━━━━━━━━━━━━━━━━━",
+    ]
+    for e in entries:
+        sym = html.escape(str(e.get("symbol", "")).upper().replace("USDT", ""))
+        bias = str(e.get("bias", "range")).lower()
+        bias_icon = "🟢" if bias == "bullish" else ("🔴" if bias == "bearish" else "⚪")
+        close_fmt = _fmt_card_price(e.get("close"))
+        adx = str(e.get("adx", "—"))
+        rsi3 = str(e.get("rsi3", "—"))
+        trigger = html.escape(str(e.get("trigger", "—")))
+        lines.append(
+            f"{bias_icon} <b>{sym}</b>  <code>{close_fmt}</code>  |  ADX <code>{html.escape(adx)}</code>  RSI3 <code>{html.escape(rsi3)}</code>\n"
+            f"    ↳ <i>{trigger}</i>"
+        )
+    lines.extend(
+        [
+            "━━━━━━━━━━━━━━━━━━━━",
+            "<i>Next radar at next 4H candle close • Dual-Engine A-Grade Active</i>",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def build_telegram_inline_keyboard(symbol: str, timeframe: str = "4h") -> dict[str, object] | None:
     sym = symbol.upper().strip()
     if not sym:

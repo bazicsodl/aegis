@@ -43,4 +43,5 @@ jobs:
           AEGIS_ALERT_MAX_DAILY: "12"
           AEGIS_ALERT_EQUITY_QUOTE: "10000"
           AEGIS_ALERT_RISK_PCT: "1.0"
+          AEGIS_RADAR_EVERY_4H: "true"
         run: python scripts/run_cloud_scan.py --state-file .aegis_cache/alert_state.json
