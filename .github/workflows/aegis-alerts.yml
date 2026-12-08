@@ -2,8 +2,11 @@ name: AEGIS 24/7 Telegram Signal Scanner
 
 on:
   schedule:
-    # Runs automatically every 15 minutes (24/7, free on GitHub Actions)
-    - cron: "*/15 * * * *"
+    # Runs 3 minutes after every 4H candle close (00:03, 04:03, 08:03, 12:03, 16:03, 20:03 UTC)
+    # Plus a backup check at :35 in case GitHub delays/drops the primary slot.
+    # Alert & Radar state cache guarantees zero duplicates.
+    - cron: "3 */4 * * *"
+    - cron: "35 */4 * * *"
   workflow_dispatch:
 
 jobs:
